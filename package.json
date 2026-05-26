@@ -1,14 +1,13 @@
 {
   "name": "claude-self-reflect",
-  "version": "2.4.13",
-  "description": "Give Claude perfect memory of all your conversations - Installation wizard for Python MCP server",
+  "version": "8.3.0",
+  "description": "Give Claude perfect memory of all your conversations. Single binary, zero dependencies.",
   "keywords": [
     "claude",
     "mcp",
     "model-context-protocol",
     "semantic-search",
     "conversation-memory",
-    "qdrant",
     "vector-search",
     "ai-memory",
     "claude-code"
@@ -25,19 +24,12 @@
   "author": "Claude-Self-Reflect Contributors",
   "type": "module",
   "bin": {
-    "claude-self-reflect": "./installer/cli.js"
+    "claude-self-reflect": "installer/cli.js"
   },
   "files": [
-    "installer/*.js",
-    "mcp-server/src/**/*.py",
-    "mcp-server/pyproject.toml",
-    "mcp-server/run-mcp.sh",
-    "mcp-server/run-mcp-docker.sh",
-    "scripts/import-*.py",
-    ".claude/agents/*.md",
-    "docker-compose.yaml",
-    "Dockerfile.*",
-    ".env.example",
+    "installer/cli.js",
+    "installer/postinstall.js",
+    "installer/statusline-setup.js",
     "README.md",
     "LICENSE"
   ],

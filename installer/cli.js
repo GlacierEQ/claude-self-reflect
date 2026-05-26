@@ -1,143 +1,113 @@
 #!/usr/bin/env node
 
-import { spawn } from 'child_process';
-import { fileURLToPath } from 'url';
-import { dirname, join } from 'path';
-import fs from 'fs/promises';
+/**
+ * Claude Self-Reflect CLI — thin wrapper around the csr-engine binary.
+ *
+ * All real work is done by csr-engine (Rust). This script provides
+ * the `claude-self-reflect` npm command and proxies to the binary.
+ */
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
+import { spawn, execFileSync } from 'child_process';
+import { existsSync } from 'fs';
+import { join } from 'path';
+import { homedir } from 'os';
+import { fileURLToPath } from 'url';
 
 const commands = {
-  setup: 'Run the setup wizard to configure Claude Self-Reflect',
-  doctor: 'Check your installation and diagnose issues',
+  setup: 'Import conversations, register MCP server, install hooks',
+  status: 'Show system status (JSON)',
+  statusline: 'Configure Claude Code statusline integration',
   help: 'Show this help message'
 };
 
-async function setup() {
-  console.log('🚀 Claude Self-Reflect Setup Wizard\n');
-  
-  const setupPath = join(__dirname, 'setup-wizard.js');
-  // Pass along any command line arguments after 'setup'
-  const args = process.argv.slice(3); // Skip node, script, and 'setup'
-  const child = spawn('node', [setupPath, ...args], { stdio: 'inherit' });
-  
-  child.on('exit', (code) => {
-    process.exit(code || 0);
+/** Find the csr-engine binary. Checks common install locations. */
+function findBinary() {
+  const installDir = process.env.CSR_INSTALL_DIR || join(homedir(), '.local', 'bin');
+  const candidates = [
+    join(installDir, 'csr-engine'),
+    '/usr/local/bin/csr-engine',
+  ];
+
+  // Also check PATH
+  try {
+    const which = execFileSync('which', ['csr-engine'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    if (which) candidates.unshift(which);
+  } catch {}
+
+  for (const p of candidates) {
+    if (existsSync(p)) return p;
+  }
+  return null;
+}
+
+function runEngine(args) {
+  const binary = findBinary();
+  if (!binary) {
+    console.error('csr-engine binary not found. Attempting auto-download...');
+    try {
+      const postinstallPath = fileURLToPath(new URL('./postinstall.js', import.meta.url));
+      execFileSync(process.execPath, [postinstallPath], { stdio: 'inherit' });
+      const retryBinary = findBinary();
+      if (retryBinary) {
+        const child = spawn(retryBinary, args, { stdio: 'inherit' });
+        child.on('exit', (code) => process.exit(code || 0));
+        return;
+      }
+    } catch {}
+    console.error('Install manually: curl -fsSL https://raw.githubusercontent.com/ramakay/claude-self-reflect/main/scripts/install.sh | sh');
+    process.exit(1);
+  }
+
+  const child = spawn(binary, args, { stdio: 'inherit' });
+  child.on('exit', (code) => process.exit(code || 0));
+  child.on('error', (err) => {
+    console.error('Failed to run csr-engine:', err.message);
+    process.exit(1);
   });
 }
 
-async function doctor() {
-  console.log('🔍 Checking Claude Self-Reflect installation...\n');
-  
-  const checks = [
-    {
-      name: 'Python 3.10+',
-      check: async () => {
-        try {
-          const { execSync } = await import('child_process');
-          const version = execSync('python3 --version').toString().trim();
-          return { passed: true, message: version };
-        } catch {
-          return { passed: false, message: 'Python 3.10+ not found' };
-        }
-      }
-    },
-    {
-      name: 'Qdrant',
-      check: async () => {
-        try {
-          const response = await fetch('http://localhost:6333');
-          const data = await response.json();
-          if (data.title && data.title.includes('qdrant')) {
-            return { passed: true, message: `Qdrant ${data.version} is running on port 6333` };
-          }
-        } catch {}
-        return { passed: false, message: 'Qdrant not accessible on localhost:6333' };
-      }
-    },
-    {
-      name: 'MCP Server',
-      check: async () => {
-        const mcpPath = join(__dirname, '..', 'mcp-server', 'pyproject.toml');
-        try {
-          await fs.access(mcpPath);
-          return { passed: true, message: 'MCP server files found' };
-        } catch {
-          return { passed: false, message: 'MCP server files not found' };
-        }
-      }
-    },
-    {
-      name: 'Environment Variables',
-      check: async () => {
-        const envPath = join(__dirname, '..', '.env');
-        try {
-          const content = await fs.readFile(envPath, 'utf-8');
-          const hasVoyageKey = content.includes('VOYAGE_KEY=') && !content.includes('VOYAGE_KEY=your-');
-          if (hasVoyageKey) {
-            return { passed: true, message: '.env file configured with VOYAGE_KEY' };
-          }
-          return { passed: false, message: '.env file missing VOYAGE_KEY' };
-        } catch {
-          return { passed: false, message: '.env file not found' };
-        }
-      }
-    }
-  ];
-  
-  for (const check of checks) {
-    const result = await check.check();
-    const icon = result.passed ? '✅' : '❌';
-    console.log(`${icon} ${check.name}: ${result.message}`);
-  }
-  
-  console.log('\n💡 Run "claude-self-reflect setup" to fix any issues');
-}
-
-const ASCII_ART = `
-  ____  _____ _____ _     _____ ____ _____ 
- |  _ \\| ____|  ___| |   | ____/ ___|_   _|
- | |_) |  _| | |_  | |   |  _|| |     | |  
- |  _ <| |___|  _| | |___| |__| |___  | |  
- |_| \\_\\_____|_|   |_____|_____\\____| |_|  
-                                            
-         Memory that learns and forgets
-`;
-
 function help() {
-  console.log(ASCII_ART);
-  console.log('\nClaude Self-Reflect - Perfect memory for Claude\n');
-  console.log('Usage: claude-self-reflect <command> [options]\n');
+  console.log('\nClaude Self-Reflect v8.0 - Perfect memory for Claude\n');
+  console.log('Usage: claude-self-reflect <command>\n');
   console.log('Commands:');
-  
   for (const [cmd, desc] of Object.entries(commands)) {
-    console.log(`  ${cmd.padEnd(10)} ${desc}`);
+    console.log(`  ${cmd.padEnd(12)} ${desc}`);
   }
-  
-  console.log('\nSetup Options:');
-  console.log('  --voyage-key=<key>   Provide Voyage AI API key (recommended)');
-  console.log('  --local              Run in local mode without API key');
-  console.log('  --debug              Enable debug output for troubleshooting');
-  
-  console.log('\nExamples:');
-  console.log('  claude-self-reflect setup --voyage-key=pa-1234567890');
-  console.log('  claude-self-reflect setup --local');
-  console.log('  claude-self-reflect setup --debug  # For troubleshooting');
-  
-  console.log('\nFor more information: https://github.com/ramakay/claude-self-reflect');
+  console.log('\nDirect binary usage (faster):');
+  console.log('  csr-engine setup              # First-time setup');
+  console.log('  csr-engine status             # JSON status');
+  console.log('  csr-engine status --compact    # Statusline output');
+  console.log('  csr-engine daemon             # Background enrichment');
+  console.log('\nMore info: https://github.com/ramakay/claude-self-reflect');
 }
 
-// Main
 const command = process.argv[2] || 'help';
 
 switch (command) {
   case 'setup':
-    setup();
+    runEngine(['setup', ...process.argv.slice(3)]);
     break;
-  case 'doctor':
-    doctor();
+  case 'status':
+    runEngine(['status', ...process.argv.slice(3)]);
     break;
+  case 'statusline': {
+    import('./statusline-setup.js').then(module => {
+      const StatuslineSetup = module.default;
+      const setup = new StatuslineSetup();
+      if (process.argv[3] === '--restore') {
+        setup.restore();
+      } else {
+        setup.run();
+      }
+    }).catch(err => {
+      console.error('Statusline setup failed:', err.message);
+      process.exit(1);
+    });
+    break;
+  }
   case 'help':
   default:
     help();

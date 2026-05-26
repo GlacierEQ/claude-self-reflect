@@ -11,12 +11,14 @@ dist/
 build/
 *.egg-info/
 .tsc-cache/
+*.tgz
 
 # Environment files
 .env
 .env.local
 .env.*.local
 .env.template
+.env.backup*
 
 # IDE files
 .vscode/
@@ -34,6 +36,7 @@ docs/organization-log.json
 
 # Data and state
 data/
+!csr-engine/data/
 config/imported-files.json
 config-isolated/
 *.db
@@ -47,8 +50,11 @@ qdrant_storage/
 coverage/
 .coverage
 htmlcov/
+tests/test_results.json
 test-results/
 *.coverage
+tool_usage_sample.json
+tests/throwaway/
 
 # Internal documentation
 .internal/
@@ -70,6 +76,7 @@ scripts/performance-*.py
 scripts/validate-decay-impact.py
 scripts/test/
 scripts/test-typescript/
+scripts/tests/
 
 # Test directories
 mcp-server/test-fresh-install/
@@ -77,6 +84,11 @@ mcp-server/test-fresh-install/
 # User-specific config
 config/imported-files.json
 config/imported-files-old.json
+config/imported-files-enhanced.json.backup
+config/delta-update-state.json
+config/*-state.json
+config/test/
+config/csr-watcher.json
 
 # Temporary files
 *.tmp
@@ -94,7 +106,71 @@ Desktop.ini
 *.bak
 *~
 backup/
+docs/fixes/
+
+# Generated analysis files
+scripts/final_analysis_result.json
+scripts/*analysis*.json
+.claude/hooks/*.json
 
 # Docker-only setup branch
 work/
 .needs-migration
+
+# FastEmbed cache directory
+.fastembed-cache/
+mcp-server/.fastembed-cache/
+
+# Articles and drafts (not for public repo)
+docs/articles/
+docs/linkedin/
+
+# Security - exclude test files with potential keys
+docs/testing/*verification*.md
+docs/testing/*test-report*.md
+docs/testing/*certification*.md
+**/VOYAGE_KEY*
+**/*api-key*
+**/*API_KEY*
+
+# Backup and temporary files
+qdrant_backup*
+qdrant_cleanup_manifest*
+voyage_test_log.txt
+import_log.txt
+prompt.txt
+batch_ground_truth_id.txt
+backups/
+cache/
+
+# Batch automation output files (PRIVATE DATA - DO NOT COMMIT)
+batch_*.jsonl
+*_narrative*.jsonl
+*_ground_truth*.jsonl
+*_evaluation*.jsonl
+ground_truth_*.jsonl
+narrative_*.txt
+batch_requests*.jsonl
+batch_results*.jsonl
+.ralph_state.md
+
+# Local plans (private, not for repo)
+.plans/
+
+# Rust build artifacts
+csr-engine/target/
+
+# Claude Code local state (not for repo)
+.claude/RESEARCH_INDEX.md
+.claude/settings.json
+.claude/hooks/
+.claude/commands/
+.claude/slash-commands/
+# .mcp.json — tracked for plugin marketplace (not user-local)
+
+# Legacy Python test/hook/example dirs (removed in v8)
+tests/
+hooks/
+examples/
+video/
+pytest.ini

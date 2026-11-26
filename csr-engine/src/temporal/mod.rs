@@ -19,12 +19,23 @@ pub fn parse_timestamp(s: &str) -> Option<DateTime<Utc>> {
     if let Ok(naive) = NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S") {
         return Some(naive.and_utc());
     }
+    // SQLite datetime('now') shape: space separator, no zone (still UTC).
+    if let Ok(naive) = NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S") {
+        return Some(naive.and_utc());
+    }
     None
 }
 
 /// Parse a natural language or ISO time expression into a (start, end) UTC range.
 pub fn parse_time_expression(expr: &str) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
-    let now = Utc::now();
+    parse_time_expression_at(expr, Utc::now())
+}
+
+/// [`parse_time_expression`] as of `now`, so a window can be pinned to a date.
+pub fn parse_time_expression_at(
+    expr: &str,
+    now: DateTime<Utc>,
+) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
     let today_start = now
         .date_naive()
         .and_hms_opt(0, 0, 0)
@@ -84,9 +95,18 @@ fn parse_dynamic_expression(
     now: DateTime<Utc>,
     today_start: DateTime<Utc>,
 ) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
-    // "past N days/weeks/months" / "last N days/weeks/months"
+    // "past N hours/days/weeks/months" / "last N hours/days/weeks/months"
     for prefix in &["past ", "last "] {
         if let Some(rest) = expr.strip_prefix(prefix) {
+            if let Some(n_str) = rest
+                .strip_suffix(" hours")
+                .or_else(|| rest.strip_suffix(" hour"))
+            {
+                if let Ok(n) = n_str.trim().parse::<i64>() {
+                    let n = n.clamp(0, 24 * 366 * 100);
+                    return Ok((now - Duration::hours(n), now));
+                }
+            }
             if let Some(n_str) = rest.strip_suffix(" days") {
                 if let Ok(n) = n_str.trim().parse::<i64>() {
                     return Ok((now - Duration::days(n), now));
@@ -114,6 +134,18 @@ fn parse_dynamic_expression(
                     return Ok((start, now));
                 }
             }
+        }
+    }
+
+    // "N hours ago": the hour-wide window ending N hours back.
+    if let Some(rest) = expr
+        .strip_suffix(" hours ago")
+        .or_else(|| expr.strip_suffix(" hour ago"))
+    {
+        if let Ok(n) = rest.trim().parse::<i64>() {
+            let n = n.clamp(0, 24 * 366 * 100);
+            let start = now - Duration::hours(n);
+            return Ok((start, start + Duration::hours(1)));
         }
     }
 
@@ -147,7 +179,38 @@ fn parse_dynamic_expression(
 /// Format a timestamp as relative time (e.g., "2 hours ago", "yesterday").
 pub fn format_relative_time(ts: &DateTime<Utc>) -> String {
     let now = Utc::now();
-    let diff = now - *ts;
+    format_relative_time_at(ts, &now)
+}
+
+/// Format a timestamp relative to an injected clock. Future timestamps are
+/// rendered as `in 2h`; past timestamps retain the established `2h ago` form.
+pub(crate) fn format_relative_time_at(ts: &DateTime<Utc>, now: &DateTime<Utc>) -> String {
+    if *ts > *now {
+        let diff = *ts - *now;
+        let hours = diff.num_hours();
+        let days = diff.num_days();
+
+        return if hours < 1 {
+            let mins = diff.num_minutes();
+            if mins < 1 {
+                "just now".to_string()
+            } else {
+                format!("in {}m", mins)
+            }
+        } else if hours < 24 {
+            format!("in {}h", hours)
+        } else if days == 1 {
+            "tomorrow".to_string()
+        } else if days < 7 {
+            format!("in {}d", days)
+        } else if days < 30 {
+            format!("in {}w", days / 7)
+        } else {
+            format!("in {}mo", days / 30)
+        };
+    }
+
+    let diff = *now - *ts;
     let hours = diff.num_hours();
     let days = diff.num_days();
 
@@ -200,6 +263,12 @@ pub fn group_chunks_by_period<'a>(
     groups
 }
 
+mod window;
+pub use window::{describe_window, next_wider_expression};
+
+#[cfg(test)]
+mod window_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,6 +293,22 @@ mod tests {
         let (start, end) = parse_time_expression("past 7 days").unwrap();
         let diff = end - start;
         assert!((diff.num_days() - 7).abs() <= 1);
+    }
+
+    #[test]
+    fn test_parse_last_n_hours() {
+        let (start, end) = parse_time_expression("last 12 hours").unwrap();
+        let diff = end - start;
+        assert!((diff.num_minutes() - 12 * 60).abs() <= 1);
+        let (start, end) = parse_time_expression("past 1 hour").unwrap();
+        assert!(((end - start).num_minutes() - 60).abs() <= 1);
+    }
+
+    #[test]
+    fn test_parse_n_hours_ago() {
+        let (start, end) = parse_time_expression("3 hours ago").unwrap();
+        assert_eq!((end - start).num_minutes(), 60);
+        assert!(((Utc::now() - start).num_minutes() - 180).abs() <= 1);
     }
 
     #[test]
@@ -296,6 +381,9 @@ mod tests {
                 content: "hello".into(),
                 message_count: 1,
                 summary: None,
+                author: crate::provenance::Speaker::User,
+                seq: 0,
+                is_sidechain: false,
             },
             ConversationChunk {
                 id: "2".into(),
@@ -305,6 +393,9 @@ mod tests {
                 content: "world".into(),
                 message_count: 1,
                 summary: None,
+                author: crate::provenance::Speaker::User,
+                seq: 0,
+                is_sidechain: false,
             },
             ConversationChunk {
                 id: "3".into(),
@@ -314,6 +405,9 @@ mod tests {
                 content: "other".into(),
                 message_count: 1,
                 summary: None,
+                author: crate::provenance::Speaker::User,
+                seq: 0,
+                is_sidechain: false,
             },
         ];
 
@@ -341,9 +435,13 @@ mod tests {
     fn test_parse_last_n_months() {
         let (start, end) = parse_time_expression("last 6 months").unwrap();
         assert!(start < end);
-        // Should be roughly 180 days (varies 150-210 depending on month lengths)
+        // `start` is the 1st of the month 6 months back; `end` is `now`, so the
+        // range = 6 full calendar months (181-184 days depending on which months)
+        // + elapsed days into the current month (0-30). Verified min/max across a
+        // full leap and non-leap year is 181-214 days; use a wider margin (220) so
+        // this isn't fragile to which day of the month the suite happens to run on.
         let diff = end - start;
-        assert!(diff.num_days() > 150 && diff.num_days() <= 210);
+        assert!(diff.num_days() > 150 && diff.num_days() <= 220);
     }
 
     #[test]
@@ -390,6 +488,16 @@ mod tests {
     }
 
     #[test]
+    fn test_parse_timestamp_sqlite_datetime() {
+        // SQLite `datetime('now')` uses a space separator and no zone marker.
+        // Must parse as UTC (same instant as the RFC 3339 Z form), not local time.
+        let sqlite = parse_timestamp("2026-07-29 20:25:33");
+        assert!(sqlite.is_some());
+        let rfc = parse_timestamp("2026-07-29T20:25:33Z").unwrap();
+        assert_eq!(sqlite.unwrap(), rfc);
+    }
+
+    #[test]
     fn test_group_by_day_mixed_timestamps() {
         // Mix of Z-suffixed and bare timestamps
         let chunks = vec![
@@ -401,6 +509,9 @@ mod tests {
                 content: "with Z".into(),
                 message_count: 1,
                 summary: None,
+                author: crate::provenance::Speaker::User,
+                seq: 0,
+                is_sidechain: false,
             },
             ConversationChunk {
                 id: "2".into(),
@@ -410,6 +521,9 @@ mod tests {
                 content: "without Z".into(),
                 message_count: 1,
                 summary: None,
+                author: crate::provenance::Speaker::User,
+                seq: 0,
+                is_sidechain: false,
             },
         ];
 

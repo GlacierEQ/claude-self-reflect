@@ -12,6 +12,8 @@ on:
 
 jobs:
   claude-review:
+    # Skip for dependabot: those runs read Dependabot secrets (empty), not Actions secrets
+    if: github.actor != 'dependabot[bot]'
     # Optional: Filter by PR author
     # if: |
     #   github.event.pull_request.user.login == 'external-contributor' ||
@@ -27,13 +29,13 @@ jobs:
     
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           fetch-depth: 1
 
       - name: Run Claude Code Review
         id: claude-review
-        uses: anthropics/claude-code-action@beta
+        uses: anthropics/claude-code-action@v1
         with:
           # Uses Actions secrets for regular PRs, Dependabot secrets for Dependabot PRs
           # Add CLAUDE_CODE_OAUTH_TOKEN to both Actions and Dependabot secrets
@@ -46,7 +48,7 @@ jobs:
           # model: "claude-opus-4-20250514"
           
           # Direct prompt for automated review (no @claude mention needed)
-          direct_prompt: |
+          prompt: |
             Please review this pull request and provide feedback on:
             - Code quality and best practices
             - Potential bugs or issues

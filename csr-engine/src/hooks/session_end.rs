@@ -45,15 +45,46 @@ pub async fn handle(input: &HookInput, engine: &Engine, cwd: &Path) -> Result<()
             .is_conversation_enriched(&conv_id, "session_story")
             .unwrap_or(false);
 
-        if !has_story {
+        // Micro sessions (single prompt/reply, e.g. a manual `claude -p` test
+        // invocation) get no story: a story would resurface them as "past sessions"
+        // at SessionStart, injecting the test harness back into real sessions.
+        let message_count = engine
+            .storage()
+            .conversation_message_count(&conv_id)
+            .unwrap_or(0);
+
+        // Meta sessions (probe runs, command-only invocations) get no story
+        // either — no user message survives provenance filtering, so there is
+        // no real work to narrate, only CSR examining itself.
+        let is_meta_session = crate::import::parse_jsonl_messages(Path::new(tp))
+            .map(|msgs| !has_real_user_request(&msgs))
+            .unwrap_or(false);
+
+        if !has_story
+            && !is_meta_session
+            && message_count >= super::session_start::MIN_ENRICHED_MESSAGES
+        {
             // Try V3 synthesis first (zero-cost, instant)
             let synthesized = try_v3_story_synthesis(engine, &conv_id, &project).await;
 
             if !synthesized {
                 // Fallback: spawn detached Haiku story generation
                 let cwd_str = cwd.to_string_lossy().to_string();
-                crate::summarizer::spawn_detached_story_generation(tp, &cwd_str);
+                crate::summarizer::spawn_detached_story_generation(
+                    tp,
+                    &cwd_str,
+                    crate::summarizer::StoryMode::First,
+                );
             }
+        } else if has_story && !is_meta_session && crate::summarizer::story_rewrites_enabled() {
+            // Opt-in: Haiku takes in the work after the last compaction, if the story has
+            // fallen behind (the detached process decides)
+            let cwd_str = cwd.to_string_lossy().to_string();
+            crate::summarizer::spawn_detached_story_generation(
+                tp,
+                &cwd_str,
+                crate::summarizer::StoryMode::Rewrite,
+            );
         }
     }
 
@@ -71,7 +102,52 @@ pub async fn handle(input: &HookInput, engine: &Engine, cwd: &Path) -> Result<()
             .update_retrieval_stats_for_session(session_id);
     }
 
+    // 6. Ratification re-enqueue (non-fatal): delete enrichment_state so the
+    //    daemon re-scores this conversation on its next poll. Enqueue-only —
+    //    never call an LLM from the hook.
+    if !crate::daemon::ratification::check_disabled() {
+        if let Some(ref tp) = input.transcript_path {
+            let reenqueue = (|| -> Result<()> {
+                let conv_id = std::path::Path::new(tp)
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string();
+                let chunk_ids = engine.storage().get_chunk_ids_for_conversation(&conv_id)?;
+                if chunk_ids.is_empty() {
+                    return Ok(());
+                }
+                engine
+                    .storage()
+                    .reset_enrichment(&conv_id, "ratification")?;
+                Ok(())
+            })();
+            if let Err(e) = reenqueue {
+                tracing::debug!("CSR: ratification re-enqueue failed (non-fatal): {e}");
+            }
+        }
+    }
+
     Ok(())
+}
+
+/// True if any user message carries a genuine request after provenance
+/// filtering. Probe runs and command-only sessions have none — every user
+/// message is command plumbing or CSR's own emitted format quoted back.
+fn has_real_user_request(messages: &[serde_json::Value]) -> bool {
+    messages.iter().any(|m| {
+        // Match on the outer transcript `type`: Claude Code writes "user"
+        // (get_message_data's role injection only maps the legacy "human").
+        let msg_type = m.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        if msg_type != "user" && msg_type != "human" {
+            return false;
+        }
+        let data = crate::extraction::get_message_data(m);
+        let text = crate::hooks::stop::extract_text_from_content(
+            data.get("content").unwrap_or(&serde_json::Value::Null),
+        );
+        crate::extraction::provenance::extractable(&text).is_some()
+    })
 }
 
 /// Try to synthesize a story locally from existing V3 extraction data.
@@ -115,9 +191,17 @@ async fn try_v3_story_synthesis(engine: &Engine, conv_id: &str, project: &str) -
             }
         };
 
+    // The story is a deterministic reduction of the V3 reflection it was
+    // synthesized from; that row is its whole support set.
+    let inputs = crate::storage::artifact_provenance::InputEnvelope::new(vec![engine
+        .storage()
+        .artifact_input_or_unknown(
+            crate::storage::artifact_provenance::ArtifactKind::Reflection,
+            &ref_id,
+        )]);
     if let Err(e) = engine
         .storage()
-        .insert_reflection(&story_id, &story, &tags, &embedding)
+        .insert_derived_reflection(&story_id, &story, &tags, &embedding, &inputs)
     {
         eprintln!("CSR: V3 story store failed (non-fatal): {}", e);
         return false;
@@ -158,7 +242,7 @@ async fn run_v3_extraction(engine: &Engine, transcript_path: &Path, cwd: &Path) 
         return Ok(());
     }
 
-    let messages = crate::import::parse_jsonl_messages(transcript_path)?;
+    let messages = crate::import::parse_jsonl_messages_for_search(transcript_path)?;
     if messages.len() < 3 {
         return Ok(()); // skip trivial sessions
     }
@@ -167,6 +251,9 @@ async fn run_v3_extraction(engine: &Engine, transcript_path: &Path, cwd: &Path) 
     if result.search_index.trim().is_empty() {
         return Ok(());
     }
+    // Row-level support: the whole transcript, Unknown if it cannot be parsed.
+    let inputs =
+        crate::import::transcript_inputs_or_unknown(engine.storage(), transcript_path, &conv_id);
 
     // Store rich V3 content: search_index + signature + context_cache
     // (same format as daemon, so story synthesis can see Signature for outcome extraction)
@@ -200,9 +287,13 @@ async fn run_v3_extraction(engine: &Engine, transcript_path: &Path, cwd: &Path) 
             idx.remove_reflection(&old_id);
         }
 
-        engine
-            .storage()
-            .insert_reflection(&reflection_id, &rich_content, &tags, &vec)?;
+        engine.storage().insert_derived_reflection(
+            &reflection_id,
+            &rich_content,
+            &tags,
+            &vec,
+            &inputs,
+        )?;
         {
             let mut idx = engine.search().write().await;
             idx.insert_reflection(reflection_id.clone(), vec);
@@ -234,11 +325,12 @@ async fn run_v3_extraction(engine: &Engine, transcript_path: &Path, cwd: &Path) 
                 tokio::task::spawn_blocking(move || cache_emb.embed(&[cache_text.as_str()])).await
             {
                 if let Some(cache_vec) = cache_embedding.into_iter().next() {
-                    let _ = engine.storage().insert_reflection(
+                    let _ = engine.storage().insert_derived_reflection(
                         &cache_id,
                         &result.context_cache,
                         &cache_tags,
                         &cache_vec,
+                        &inputs,
                     );
                     {
                         let mut idx = engine.search().write().await;
@@ -263,7 +355,8 @@ fn write_session_summary(engine: &Engine, input: &HookInput, cwd: &Path) {
     if let Some(ref tp) = input.transcript_path {
         let path = PathBuf::from(tp);
         if path.exists() {
-            if let Ok(messages) = crate::import::parse_jsonl_messages(&path) {
+            // Sanitized for search: a pasted handoff draft or dream card is CSR's words.
+            if let Ok(messages) = crate::import::parse_jsonl_messages_for_search(&path) {
                 // Find the first substantial user message
                 let first_user = messages.iter().find_map(|m| {
                     let data = crate::extraction::get_message_data(m);
@@ -326,10 +419,88 @@ fn write_session_summary(engine: &Engine, input: &HookInput, cwd: &Path) {
         summary = format!("[{}] Session completed", project);
     }
 
-    if let Some(home) = dirs::home_dir() {
-        let path = home
-            .join(".claude-self-reflect")
-            .join("last-session-summary.txt");
-        let _ = std::fs::write(&path, &summary);
+    let path = engine.data_dir().join("last-session-summary.txt");
+    let _ = std::fs::write(&path, &summary);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn msg(json: &str) -> serde_json::Value {
+        serde_json::from_str(json).unwrap()
+    }
+
+    fn provenance_test_engine() -> (Engine, std::sync::Arc<crate::storage::Storage>) {
+        let storage = std::sync::Arc::new(crate::storage::Storage::open_memory().unwrap());
+        let embeddings = std::sync::Arc::new(crate::embeddings::EmbeddingEngine::new().unwrap());
+        let search = std::sync::Arc::new(tokio::sync::RwLock::new(
+            crate::search::SearchEngine::new(crate::embeddings::EmbeddingEngine::dimension()),
+        ));
+        let engine = Engine::from_parts(
+            storage.clone(),
+            embeddings,
+            search,
+            std::path::PathBuf::from("/tmp"),
+        );
+        (engine, storage)
+    }
+
+    #[tokio::test]
+    async fn synthesized_story_inherits_the_v3_reflection_floor() {
+        use crate::provenance::TrustTier;
+        use crate::storage::artifact_provenance::{ArtifactKind, InputEnvelope};
+        let (engine, storage) = provenance_test_engine();
+        let v3 = "## User Request\n\"Fix the authentication timeout bug in login flow\"\n\n## Solution Pattern\ncreation: auth.rs\n  Fixed timeout handling\n\n## Code Context\nLANGUAGES: Rust\n";
+        storage
+            .insert_derived_reflection(
+                "v3_conv-s",
+                v3,
+                &["narrative_v3".into(), "conv_conv-s".into()],
+                &[0.0; 384],
+                &InputEnvelope::new(vec![
+                    crate::storage::artifact_provenance::test_observed_input(
+                        "tool_result:WebFetch",
+                        TrustTier::External,
+                        "source",
+                    ),
+                ]),
+            )
+            .unwrap();
+        storage
+            .mark_enrichment_completed("conv-s", "extracted_v3", "v3_conv-s")
+            .unwrap();
+
+        assert!(try_v3_story_synthesis(&engine, "conv-s", "proj").await);
+        assert_eq!(
+            storage
+                .get_artifact_min_trust(ArtifactKind::Reflection, "story_conv-s")
+                .unwrap(),
+            TrustTier::External,
+            "a story is a reduction of its V3 row and carries that row's floor"
+        );
+    }
+
+    #[test]
+    fn test_probe_session_has_no_real_request() {
+        // A /memory-feedback run: command plumbing + the probe prompt text.
+        let messages = vec![
+            msg(
+                r#"{"type":"user","message":{"content":"<command-message>memory-feedback</command-message>\n<command-name>/memory-feedback</command-name>\nCSR Memory Feedback Probe\nYou are reporting on the quality of the memory context CSR injected"}}"#,
+            ),
+            msg(
+                r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Report written."}]}}"#,
+            ),
+        ];
+        assert!(!has_real_user_request(&messages));
+    }
+
+    #[test]
+    fn test_real_session_has_request() {
+        let messages = vec![
+            msg(r#"{"type":"user","message":{"content":"fix the briefing staleness bug"}}"#),
+            msg(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"On it."}]}}"#),
+        ];
+        assert!(has_real_user_request(&messages));
     }
 }

@@ -1,65 +1,103 @@
 #!/usr/bin/env node
 
 /**
- * Claude Self-Reflect CLI — thin wrapper around the csr-engine binary.
+ * Self-Reflect CLI — thin wrapper around the csr-engine binary.
  *
  * All real work is done by csr-engine (Rust). This script provides
  * the `claude-self-reflect` npm command and proxies to the binary.
  */
 
-import { spawn, execFileSync } from 'child_process';
-import { existsSync } from 'fs';
-import { join } from 'path';
+import { spawn, spawnSync } from 'child_process';
+import { readFileSync } from 'fs';
+import { join, resolve } from 'path';
 import { homedir } from 'os';
 import { fileURLToPath } from 'url';
+import {
+  BINARY_NAME,
+  ensureEngineBinary,
+  findEngineBinary,
+  outdatedEngine,
+  whichBinary,
+} from './lib.js';
 
 const commands = {
-  setup: 'Import conversations, register MCP server, install hooks',
+  setup: 'Import conversations, register MCP server, install hooks, install the csr-companion plugin',
   status: 'Show system status (JSON)',
   statusline: 'Configure Claude Code statusline integration',
   help: 'Show this help message'
 };
 
-/** Find the csr-engine binary. Checks common install locations. */
+/**
+ * Find the csr-engine binary.
+ *
+ * The package-managed copy comes first: this CLI ships pinned to an npm
+ * release, and preferring whatever is first on PATH means
+ * `claude-self-reflect setup` silently proxies to the older build the upgrade
+ * was meant to replace. PATH and /usr/local/bin stay as fallbacks for installs
+ * done through install.sh or by hand.
+ */
 function findBinary() {
-  const installDir = process.env.CSR_INSTALL_DIR || join(homedir(), '.local', 'bin');
-  const candidates = [
-    join(installDir, 'csr-engine'),
-    '/usr/local/bin/csr-engine',
-  ];
+  return findEngineBinary({ installDir: installDir(), pathBinary: whichBinary() });
+}
 
-  // Also check PATH
-  try {
-    const which = execFileSync('which', ['csr-engine'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-    if (which) candidates.unshift(which);
-  } catch {}
+function installDir() {
+  return resolve(process.env.CSR_INSTALL_DIR || join(homedir(), '.local', 'bin'));
+}
 
-  for (const p of candidates) {
-    if (existsSync(p)) return p;
+/**
+ * The engine this package manages, when it is older than the package: an npm
+ * upgrade whose install script npm skipped leaves the engine of the release
+ * before it in place. CSR_SKIP_BINARY_DOWNLOAD=1 means the person manages the
+ * binary, as it does for postinstall, so nothing is compared.
+ */
+function outdated(binary) {
+  if (process.env.CSR_SKIP_BINARY_DOWNLOAD === '1') return null;
+  return outdatedEngine({
+    binary,
+    destPath: join(installDir(), BINARY_NAME),
+    pkgVersion: packageVersion(),
+  });
+}
+
+/**
+ * Run the install step npm should have run (npm 11.20+ skips postinstall until
+ * the person allows it). Its progress goes to stderr so a command like
+ * `claude-self-reflect status | jq` still gets clean stdout; its stderr is kept
+ * for the failure reason.
+ *
+ * CSR_AUTO_SETUP is not passed on. With it, postinstall runs a bare `setup`
+ * after the install; here the command the person typed runs next, with its own
+ * arguments, and a `setup --no-companion` must not be preceded by a full setup.
+ */
+function installEngine() {
+  const postinstallPath = fileURLToPath(new URL('./postinstall.js', import.meta.url));
+  const env = { ...process.env };
+  delete env.CSR_AUTO_SETUP;
+  const run = spawnSync(process.execPath, [postinstallPath], {
+    encoding: 'utf8',
+    stdio: ['ignore', 2, 'pipe'],
+    env,
+  });
+  if (run.status !== 0) {
+    const err = new Error(`install step exited with ${run.status ?? run.signal}`);
+    err.stderr = run.stderr;
+    throw err;
   }
-  return null;
+  if (run.stderr) process.stderr.write(run.stderr);
 }
 
 function runEngine(args) {
-  const binary = findBinary();
-  if (!binary) {
-    console.error('csr-engine binary not found. Attempting auto-download...');
-    try {
-      const postinstallPath = fileURLToPath(new URL('./postinstall.js', import.meta.url));
-      execFileSync(process.execPath, [postinstallPath], { stdio: 'inherit' });
-      const retryBinary = findBinary();
-      if (retryBinary) {
-        const child = spawn(retryBinary, args, { stdio: 'inherit' });
-        child.on('exit', (code) => process.exit(code || 0));
-        return;
-      }
-    } catch {}
-    console.error('Install manually: curl -fsSL https://raw.githubusercontent.com/ramakay/claude-self-reflect/main/scripts/install.sh | sh');
-    process.exit(1);
-  }
+  const binary = ensureEngineBinary({
+    find: findBinary,
+    install: installEngine,
+    say: (line) => console.error(line),
+    outdated,
+    // Setup is the upgrade step, so it brings an older engine up to date first.
+    // Any other command, and a request for setup's help, says what to run and
+    // uses the engine that is there.
+    update: args[0] === 'setup' && !args.some((arg) => arg === '--help' || arg === '-h'),
+  });
+  if (!binary) process.exit(1);
 
   const child = spawn(binary, args, { stdio: 'inherit' });
   child.on('exit', (code) => process.exit(code || 0));
@@ -69,8 +107,19 @@ function runEngine(args) {
   });
 }
 
+/** Version from the package.json this CLI ships in; empty if it cannot be read. */
+function packageVersion() {
+  try {
+    const manifest = new URL('../package.json', import.meta.url);
+    return JSON.parse(readFileSync(manifest, 'utf8')).version || '';
+  } catch {
+    return '';
+  }
+}
+
 function help() {
-  console.log('\nClaude Self-Reflect v8.0 - Perfect memory for Claude\n');
+  const version = packageVersion();
+  console.log(`\nSelf-Reflect${version ? ` v${version}` : ''} - Claude reflects on its own work\n`);
   console.log('Usage: claude-self-reflect <command>\n');
   console.log('Commands:');
   for (const [cmd, desc] of Object.entries(commands)) {

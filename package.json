@@ -1,7 +1,7 @@
 {
   "name": "claude-self-reflect",
-  "version": "8.3.0",
-  "description": "Give Claude perfect memory of all your conversations. Single binary, zero dependencies.",
+  "version": "10.1.2",
+  "description": "Claude Code reflects on its own work: recaps, receipts and dreams, built on a searchable index of your past sessions. Single binary, zero dependencies.",
   "keywords": [
     "claude",
     "mcp",
@@ -28,10 +28,12 @@
   },
   "files": [
     "installer/cli.js",
+    "installer/lib.js",
     "installer/postinstall.js",
     "installer/statusline-setup.js",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "THIRD_PARTY_LICENSES.txt"
   ],
   "scripts": {
     "postinstall": "node installer/postinstall.js"

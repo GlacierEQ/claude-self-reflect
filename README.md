@@ -1,99 +1,131 @@
-# Claude Self-Reflect
+# Self-Reflect
 
 <div align="center">
 
-<img src="docs-site/public/favicon.svg" alt="Claude Self-Reflect" width="80" height="80" />
+<img src="docs-site/public/favicon.svg" alt="Self-Reflect" width="80" height="80" />
 
-[![npm](https://badge.fury.io/js/claude-self-reflect.svg)](https://www.npmjs.com/package/claude-self-reflect) [![downloads](https://img.shields.io/npm/dm/claude-self-reflect.svg)](https://www.npmjs.com/package/claude-self-reflect) [![MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT) [![Release](https://github.com/ramakay/claude-self-reflect/actions/workflows/release.yml/badge.svg)](https://github.com/ramakay/claude-self-reflect/releases/latest) [![Claude Code](https://img.shields.io/badge/Claude%20Code-6B4FBB)](https://github.com/anthropics/claude-code) [![MCP](https://img.shields.io/badge/MCP-FF6B6B)](https://modelcontextprotocol.io/) [![Rust](https://img.shields.io/badge/Rust-000000?logo=rust)](https://github.com/ramakay/claude-self-reflect/tree/main/csr-engine) [![Local First](https://img.shields.io/badge/Local-4A90E2)](https://github.com/ramakay/claude-self-reflect) [![stars](https://img.shields.io/github/stars/ramakay/claude-self-reflect.svg?style=social)](https://github.com/ramakay/claude-self-reflect/stargazers)
+[![npm](https://badge.fury.io/js/claude-self-reflect.svg)](https://www.npmjs.com/package/claude-self-reflect) [![downloads](https://img.shields.io/npm/dm/claude-self-reflect.svg)](https://www.npmjs.com/package/claude-self-reflect) [![MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT) [![Release](https://img.shields.io/github/v/release/ramakay/claude-self-reflect?label=release)](https://github.com/ramakay/claude-self-reflect/releases/latest) [![Claude Code](https://img.shields.io/badge/Claude%20Code-6B4FBB)](https://github.com/anthropics/claude-code) [![MCP](https://img.shields.io/badge/MCP-FF6B6B)](https://modelcontextprotocol.io/) [![Rust](https://img.shields.io/badge/Rust-000000?logo=rust)](https://github.com/ramakay/claude-self-reflect/tree/main/csr-engine) [![Local First](https://img.shields.io/badge/Local-4A90E2)](https://github.com/ramakay/claude-self-reflect) [![stars](https://img.shields.io/github/stars/ramakay/claude-self-reflect.svg?style=social)](https://github.com/ramakay/claude-self-reflect/stargazers)
 
-**Claude forgets everything. This fixes that.**
+**Claude reflects on its own work, and shows the receipts.**
 
-Single 44MB binary. No databases. No containers. No API keys required.
+Self-Reflect is Claude reflecting on its own work: a recap when a session starts, receipts for what got done, dreams that check old conclusions against your git history, and a compact that keeps its evidence. A pane beside the session shows how Claude is doing.
 
-[Install](#install) | [How It Works](#how-it-works) | [MCP Tools](#mcp-tools) | [FAQ](https://ramakay.github.io/claude-self-reflect/#/docs/troubleshooting)
+A memory layer sits underneath as plumbing. It is one Rust binary (about 138 MB) with embedded SQLite, no database server, no containers, no Python and no API keys required.
 
-> **v8.0 — Complete Rust Rewrite**
-> The entire Python/Docker/Qdrant stack has been replaced with a single Rust binary.
-> Sub-millisecond search, 93ms startup, 273 tests, zero external dependencies.
-> [Release notes](https://github.com/ramakay/claude-self-reflect/releases/tag/v8.0.5) | [Announcement](https://github.com/ramakay/claude-self-reflect/discussions/175)
+[Install](#install) | [What it does](#what-it-does) | [Paper](#the-paper) | [Help wanted](#help-wanted-what-needs-work) | [Docs](https://ramakay.github.io/claude-self-reflect/) | [Release notes](CHANGELOG.md) | [Archive](docs/README-archive.md)
 
-<img src="docs-site/public/images/csr-demo.gif" alt="CSR Demo — Setup, Search, and Hooks" width="800" />
+> **v10.1.0: Claude reflects on its own work.** Full release notes are in the [CHANGELOG](CHANGELOG.md). Older README detail is in the [archive](docs/README-archive.md).
 
 </div>
 
-## Table of Contents
+## Contents
 
-- [The Problem](#the-forgetting-problem) — Why Claude needs memory
-- [The Architecture](#one-binary-44mb) — How CSR solves it
-- [The Pipeline](#the-pipeline) — Progressive enrichment (9.3x improvement)
-- [Install](#install) — One command setup
-- [What You'll Ask](#what-youll-ask) — Natural language, no syntax
-- [Performance](#performance) | [MCP Tools](#mcp-tools) | [Hooks](#hooks) | [CLI](#cli-reference)
-- [AI Narratives](#ai-narratives-optional) | [Upgrading](#upgrading-from-v7x) | [Troubleshooting](#troubleshooting)
-
----
-
-## The Forgetting Problem
-
-<a href="https://ramakay.github.io/claude-self-reflect/">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs-site/public/images/card-01-hook-dark.png" />
-  <img align="right" src="docs-site/public/images/card-01-hook-light.png" alt="The Forgetting Problem" width="420" />
-</picture>
-</a>
-
-Claude starts fresh every session. Solutions you found, architectures you designed, bugs you debugged — all gone.
-
-Context retention drops below **20% after 10 sessions**. CSR fixes this with a single binary that gives Claude perfect memory.
-
-No special syntax. No commands. Install once, and past context appears automatically when you need it.
-
-<br clear="both" />
-
-> **[Explore the full documentation →](https://ramakay.github.io/claude-self-reflect/)**
+- [What it does](#what-it-does): Claude reflecting on its own work
+- [The Paper](#the-paper): the research behind the retrieval design (two papers)
+- [Help wanted](#help-wanted-what-needs-work): open questions, and a prompt to hand your agent
+- [Install](#install): one command, consent-first activation, platforms
+- [Uninstall](#uninstall): what it removes, and what it keeps
+- [Archive](docs/README-archive.md): architecture, pipeline, smaller features, engineering numbers, reference
 
 ---
 
-## One Binary. 44MB.
+## What it does
 
-<a href="https://ramakay.github.io/claude-self-reflect/#/docs/architecture">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs-site/public/images/card-02-arch-dark.png" />
-  <img align="right" src="docs-site/public/images/card-02-arch-light.png" alt="Architecture — One Binary, 44MB" width="420" />
-</picture>
-</a>
+Without a record, Claude starts every session not knowing what it finished last time, what it left open, or what you corrected. Self-Reflect keeps that record and makes Claude show the evidence.
 
-Everything runs locally in a single process. No Docker, no database server, no API keys required.
+- **Recap:** a session opens with one paragraph: intent, what got done, what was settled, what is open, the next step.
+- **Receipts:** every clause cites a commit, a task, a verdict or a correction. A clause with no evidence drops out.
+- **Dreams:** CSR checks old conclusions against your git history and marks a stale one with the commit that changed it. No LLM in that check.
+- **Compaction:** after a compact, Claude gets pointers to the turns the summary replaced, and `csr_transcript` reads them back.
+- **How is Claude doing:** the companion pane shows what Claude was told, what it missed and what you corrected.
+- **Plumbing:** search over your past sessions (SQLite and a local vector index) sits underneath. Claude can also call it directly through the MCP tools.
 
-- **SQLite** — storage for chunks, embeddings, enrichment state
-- **HNSW** — sub-millisecond vector search (<1ms p95)
-- **FastEmbed** — 384-dim local embeddings
-- **AST** — code-aware search across 6 languages
+No special syntax. Install once, and the recap and receipts show up on their own.
 
-**6 hooks** fire across the session lifecycle. **12 MCP tools** for explicit search.
-
-<br clear="both" />
-
-> **[Explore the full documentation →](https://ramakay.github.io/claude-self-reflect/#/docs/architecture)**
+> **[Explore the full documentation →](https://ramakay.github.io/claude-self-reflect/docs/)**
 
 ---
 
-## The Pipeline
+## The Paper
 
-<a href="https://ramakay.github.io/claude-self-reflect/#/docs/enrichment">
+<a href="docs/plans/annaswamy-2026-similarity-drowns-intent.pdf">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs-site/public/images/card-03-pipeline-dark.png" />
-  <img align="right" src="docs-site/public/images/card-03-pipeline-light.png" alt="The Pipeline — 3 layers, 9.3x improvement" width="420" />
+  <source media="(prefers-color-scheme: dark)" srcset="docs-site/public/images/card-04-paper-dark.svg" />
+  <img align="right" src="docs-site/public/images/card-04-paper-light.svg" alt="Three-Trace Sagas — intent, deliberation, artifact" width="420" />
 </picture>
 </a>
 
-Three layers progressively improve search quality from raw chunks to AI-enriched narratives — **9.3x improvement**.
+CSR's retrieval design is documented in two papers, measured on the system's own development history:
 
-Higher quality context. Better decisions. Fewer tokens.
+> **Similarity Drowns Intent: Three-Trace Sagas and Reinstatement Recall for Provenance in Agentic Software Construction**
+> 2026, version 2 — [PDF](docs/plans/annaswamy-2026-similarity-drowns-intent.pdf)
+>
+> **Evaluating a System That Records Its Own Sessions** (short version, 14 pages)
+> 2026 — [PDF](docs/plans/annaswamy-2026-evaluating-self-recording-agents.pdf)
+
+Ask "why did we drop Qdrant?" and one-shot similarity search returns earlier recordings of the question itself; the decision ranks below its own echoes. The full paper measures that failure and the seed-conditioned walk built to counter it (+53% ground-truth session coverage over one-shot cosine kNN in a pre-registered spike). It also reports a failure that fell out of evaluation: a system that records its own sessions records its evaluation too. In a controlled test, five scripted re-ask cycles took about half of naive retrieval's top 10, and echo defenses removed 72% of that.
+
+It keeps its losses. In a later pre-registered benchmark, a simpler hybrid of dense and full-text search beat the walk on exact receipt lookup (recall@5 0.813 against 0.581 on 396 queries), and the two did not separate on sealed multi-hop questions. A ratification-weighting hypothesis died at ρ≈0. The short paper turns these results into seven evaluation controls; every number in it has a public receipt in [`csr-engine/eval-kit/`](csr-engine/eval-kit/) and `docs/plans/`.
 
 <br clear="both" />
 
-> **[Explore the full documentation →](https://ramakay.github.io/claude-self-reflect/#/docs/enrichment)**
+---
+
+## What we're working on
+
+Seven engineering items, each with a measured number, a target and the next step, are in the [archive](docs/README-archive.md#what-were-working-on). The open research questions are below.
+
+### Help wanted: what needs work
+
+The papers say plainly what is not shown yet. These are the open questions where an outside run would help most. Open an [issue](https://github.com/ramakay/claude-self-reflect/issues) with a result, start a [discussion](https://github.com/ramakay/claude-self-reflect/discussions) with a suggestion, or send a pull request from a fork.
+
+| Open question | Where it stands | What would settle it |
+|---|---|---|
+| Does it hold on someone else's history? | Every result comes from one operator's corpus. | Rerun the T3 and T4 kits in [`csr-engine/eval-kit/`](csr-engine/eval-kit/) on another corpus and publish the queries, labels and scores. |
+| A public contamination fixture | E3 used one dose on a private corpus; only its spec is public (`eval-kit/e3/spec.md`). | A rerunnable fixture with several doses, paraphrased re-asks and matched controls. |
+| Recovery after compaction, in real use | Transcripts Claude Code deleted stay readable, but agents almost never call `csr_transcript` after a compaction. | A controlled resume study: the same task resumed with and without the recovery tool. |
+| Paraphrased questions | Verbatim recall is near ceiling; paraphrase recall is weak. | A fresh set of natural paraphrase queries and a ranking change that clears a stated bar. |
+| Staleness benchmark | T4 has no held-out tag with a change that was later restored. | Add that case to the T4 kit and rerun. |
+| Lost and found, Same page | Both are built; neither has a labelled accuracy set. | A small hand-labelled set and a score against it. |
+
+**A prompt to hand your coding agent.** Copy it, fill in the item, and run it in a throwaway environment.
+
+```text
+You are contributing an outside measurement to Self-Reflect
+(https://github.com/ramakay/claude-self-reflect). Work only in a throwaway
+environment: a Linux container, a VM, or a CI runner. Do not install it into
+my everyday account; on macOS, setup also installs a launch agent.
+
+1. Clone the repo. Read docs/plans/annaswamy-2026-evaluating-self-recording-agents.pdf,
+   csr-engine/eval-kit/README.md and the "Help wanted" table in README.md.
+   The item I want to work on: <ITEM FROM THE TABLE>.
+2. Corpus. Either my own Claude Code history (copy ~/.claude/projects into the
+   sandbox; never paste transcript text into any issue or PR), or public MIT-licensed
+   Claude Code transcripts from Hugging Face:
+     hf download armand0e/claude-fable-5-claude-code --repo-type dataset --local-dir "$SCRATCH/hf/fable"
+     hf download crispwisp/wisp-claude-code-sessions --repo-type dataset --local-dir "$SCRATCH/hf/wisp"
+   Put each session's .jsonl under "$SCRATCH/home/.claude/projects/<project-folder>/".
+   Both public sets were used to fine-tune the shipped reranker (see
+   csr-engine/assets/models/ettin-tuned-run2/NOTICE). Use them to try the harness
+   and for measurements that do not score retrieval. Do not use them, or any set
+   listed in that NOTICE, for a scored retrieval comparison: the reranker has seen them.
+3. Use the scratch home for every command from here on, including step 5. The
+   installer puts the binary in $HOME/.local/bin, so add it to PATH too:
+     export HOME="$SCRATCH/home" PATH="$SCRATCH/home/.local/bin:$PATH"
+     curl -fsSL https://raw.githubusercontent.com/ramakay/claude-self-reflect/main/scripts/install.sh | sh
+     csr-engine setup --no-companion
+     csr-engine status        # check the session and chunk counts match your corpus
+4. Before you measure, write down the question, the metric, the control and the bar
+   that would count as a pass. Commit that note first.
+5. Run the measurement in the same shell (the eval-kit scripts, `csr-engine eval --full`,
+   or `csr-engine bench`). Keep every command and its raw output.
+6. Report: the corpus (name and counts), the pre-registered bar, the result, what
+   failed, and the exact commands. A null or a loss is a useful result; say so plainly.
+   Never invent a number. Open it as an issue, or as a pull request from a fork if you
+   changed code or the kit.
+```
+
+Public datasets above: [armand0e/claude-fable-5-claude-code](https://huggingface.co/datasets/armand0e/claude-fable-5-claude-code) and [crispwisp/wisp-claude-code-sessions](https://huggingface.co/datasets/crispwisp/wisp-claude-code-sessions), both MIT. Both are small (under 1,000 sessions each), and the wisp set includes headless runs, so report human and headless counts separately. **Both were part of the reranker's fine-tuning data**, so a retrieval score measured on them would look better than it is. Scored retrieval comparisons need your own history or a set that is not in [the reranker's NOTICE](csr-engine/assets/models/ettin-tuned-run2/NOTICE).
 
 ---
 
@@ -103,183 +135,71 @@ Higher quality context. Better decisions. Fewer tokens.
 curl -fsSL https://raw.githubusercontent.com/ramakay/claude-self-reflect/main/scripts/install.sh | sh
 ```
 
-One command. Downloads the binary, runs setup, registers MCP server, installs 6 hooks. Restart Claude Code.
+Downloads the binary (SHA256-verified), then asks before activating. Setup registers the MCP server, installs 8 hooks on 7 events, imports your conversations, installs the companion plugin and, on macOS, installs and starts the background daemon (a launchd agent that runs dreams and enrichment; `CSR_NO_DAEMON=1` skips it). It only runs with your consent. Restart Claude Code after.
+
+Non-interactive installs never activate on their own: set `CSR_AUTO_SETUP=1` to opt in, or run `csr-engine setup` yourself.
+
+To pin a release, pass `--version` (`curl -fsSL .../install.sh | sh -s -- --version v10.1.0`) or set `CSR_VERSION=10.1.0`. To install from files you already have, set `CSR_TARBALL=/path/to/csr-engine-<target>.tar.gz` with `checksums.txt` beside it (or `CSR_CHECKSUMS=/path`), or `CSR_RELEASE_BASE_URL` to a directory or URL that holds both files. A local tarball, directory or file:// source makes no network call, and the checksum is always verified: without a checksums file the install stops.
+
+Upgrading from 9.5.8 or a 10.x install? Install the new binary, then run setup again through the installer: `claude-self-reflect setup` with npm, or answer yes at "Run setup now?" in the curl installer. That applies new hooks and launch agent settings. Restart Claude Code after. See [Upgrading](docs/README-archive.md#upgrading-within-10x).
+
+**What calls `claude -p`.** Some features run the Claude Code CLI in print mode (`claude -p`) as a child process. It runs under your own Claude account, so it uses your plan's usage (or your API key's billing, if that is how Claude Code is set up); CSR sends nothing to any other service for this. The callers are the `session-briefing` SessionStart hook (on startup and resume; once a briefing is stored for a project, there is no new call for it for 30 minutes), session narratives and stories, the daemon's ratification pass, and dreams. `CSR_NO_AI_NARRATIVES=1` turns all of them off, the briefing included. `CSR_NO_DREAMING=1` stops dreams only and `CSR_NO_RATIFICATION=1` stops ratification only.
+
+How many calls to expect, which model each caller uses, and the variables that change them: see [what calls `claude -p`](docs/README-archive.md#what-calls-claude--p-in-numbers) in the archive.
 
 | Platform | Support |
 |----------|---------|
 | macOS (Apple Silicon) | Prebuilt binary |
 | Linux x86_64 / WSL | Prebuilt binary |
 | Linux ARM64 | Prebuilt binary |
-| macOS (Intel) | Build from source |
+| macOS (Intel) | Not supported (no prebuilt binary; the ONNX runtime has no x86_64-apple-darwin build) |
 
 <details>
 <summary>Alternative: npm</summary>
 
 ```bash
 npm install -g claude-self-reflect
+claude-self-reflect setup   # activation is a separate, explicit step
 ```
+
+By default `npm install` only downloads the checksummed binary — it does not touch `~/.claude` or index conversations. Activation happens when you run `claude-self-reflect setup`, or set `CSR_AUTO_SETUP=1` during install to opt in. That command runs the binary npm downloaded, so it works before `~/.local/bin` is on your PATH.
+
+npm 11.20 and later do not run a package's install script until you allow it. Then the first `claude-self-reflect` command downloads the binary, and after an upgrade `claude-self-reflect setup` replaces a binary that is older than the package. So after `npm install -g claude-self-reflect`, run `claude-self-reflect setup`, not `csr-engine setup`.
+
+On macOS, an npm upgrade that replaces the binary also restarts an already loaded daemon (`launchctl kickstart -k`), even without `CSR_AUTO_SETUP`. It does not touch `~/.claude`.
 
 </details>
 
-<details>
-<summary>Build from source</summary>
+### The companion pane (optional)
+
+A Claude Code plugin, `csr-companion`. It shows what Self-Reflect handed Claude, the agents and Codex runs in flight, the dreamer's "what if...?", and a compaction coach. It needs Claude Code 2.1.296 or later.
+
+#### Two ways to see the companion
+
+| Where you run `claude` | What you get | How it opens |
+|---|---|---|
+| Inside [herdr](https://herdr.dev) (`brew install herdr`) | A pane to the right of Claude with the full cards. Pictures in Ghostty, kitty, WezTerm or Warp; text cards in Terminal.app. | By itself at session start in a project folder; `/csr` opens it again |
+| A plain terminal, no herdr | A panel inside Claude Code with a smaller card set | By itself in a project folder in a window 144+ columns wide; narrower, type `/csr` |
+
+Setup installs one plugin for both and does not choose between them: the plugin checks for herdr at each session start and each `/csr`. To switch, start `claude` inside or outside herdr; no reinstall. `claude plugin disable csr-companion@claude-self-reflect` turns the whole companion off. Setup, checks and troubleshooting: [Choose your view](https://ramakay.github.io/claude-self-reflect/docs/#/docs/companion-views).
+
+The cards: Where the work stands, This session, Context, Agents, Monologue, Changes, What confused the agent (Same page? takes its place when the dreamer has a reading), Should be a skill / memory / tool, and CSR performance. What each one shows is in the [archive](docs/README-archive.md#the-companion-pane-cards).
+
+How the companion runs and how to build from source are in the [archive](docs/README-archive.md#install-details).
+
+### Uninstall
+
+`csr-engine uninstall` removes what `setup` installed and nothing else:
 
 ```bash
-git clone https://github.com/ramakay/claude-self-reflect.git
-cd claude-self-reflect/csr-engine
-cargo build --release
-cp target/release/csr-engine ~/.local/bin/
-csr-engine setup
+csr-engine uninstall --dry-run            # print the plan, change nothing (also the default without --yes)
+csr-engine uninstall --yes                # do it; your data folder ~/.claude-self-reflect is kept
+csr-engine uninstall --yes --purge        # also delete the data folder, except the transcript mirror
+csr-engine uninstall --yes --purge-mirror # delete the data folder and the mirror too (implies --purge)
 ```
 
-</details>
-
-<details>
-<summary><strong>What You'll Ask</strong> — after install, just ask Claude naturally</summary>
-
-- *"How did we solve re-renders on this component?"*
-- *"What did we tell Joe about that commit?"*
-- *"What were our frustrations with this approach?"*
-- *"Where did we put the auth middleware config?"*
-
-No special syntax. No commands. CSR finds relevant past context and injects it automatically.
-
-</details>
-
-<details>
-<summary><strong>Performance</strong> — sub-millisecond search, 93ms startup</summary>
-
-| Metric | Value |
-|--------|-------|
-| **Cached startup** | 93ms |
-| **Search latency (p95)** | <1ms |
-| **Binary size** | 44MB |
-| **Import speed** | ~20 conversations/sec |
-| **Embedding** | 0.73ms/text (batch) |
-
-</details>
-
-<details>
-<summary><strong>MCP Tools</strong> — 12 annotated tools available to Claude</summary>
-
-All tools include [MCP tool annotations](https://spec.modelcontextprotocol.io/specification/2025-11-05/server/tools/#annotations) so Claude Code understands their safety characteristics.
-
-| Tool | Description | Safety |
-|------|-------------|--------|
-| `csr_reflect_on_past` | Semantic search across past conversations | read-only |
-| `store_reflection` | Store insights for future retrieval | **writes** |
-| `csr_quick_check` | Fast existence check (count + top match) | read-only |
-| `search_by_recency` | Time-constrained search ("last week") | read-only |
-| `get_recent_work` | "What did we work on?" with session grouping | read-only |
-| `get_timeline` | Activity timeline with statistics | read-only |
-| `csr_search_by_file` | Find conversations that touched a file | read-only |
-| `csr_search_by_concept` | Theme-based search ("security", "testing") | read-only |
-| `csr_search_insights` | Aggregated patterns from search results | read-only |
-| `csr_get_more` | Paginate through additional results | read-only |
-| `get_full_conversation` | Retrieve complete JSONL conversation | read-only |
-| `get_session_learnings` | Iteration-level memory for Ralph loops | read-only |
-
-</details>
-
-<details>
-<summary><strong>Hooks</strong> — 6 session lifecycle hooks</summary>
-
-| Hook | What it does |
-|------|-------------|
-| **SessionStart** | Surfaces relevant past context at conversation start |
-| **UserPromptSubmit** | Predicts and injects context before Claude responds |
-| **PostToolUse** | Tracks file edits with session-scoped dedup |
-| **Stop** | Stores iteration learnings, detects stuck patterns |
-| **PreCompact** | Backs up state before context compaction |
-| **SessionEnd** | Stores session narrative for future retrieval |
-
-All hooks use catch-all error handling. They never block Claude Code.
-
-</details>
-
-<details>
-<summary><strong>AI Narratives</strong> — optional 9.3x quality boost</summary>
-
-Transform raw conversations into rich, searchable narratives. Requires an Anthropic API key.
-
-```bash
-csr-engine daemon
-```
-
-| Metric | Without | With AI Narratives |
-|--------|---------|-------------------|
-| Search quality | 0.074 | 0.691 (9.3x) |
-| Token compression | 100% | 18% (82% reduction) |
-| Cost per conversation | - | ~$0.012 (Batch API) |
-
-</details>
-
-<details>
-<summary><strong>CLI Reference</strong></summary>
-
-```
-csr-engine                     Start MCP server (default)
-csr-engine setup               One-shot setup: import + MCP + hooks
-csr-engine status              System status (JSON)
-csr-engine status --compact    One-line statusline output
-csr-engine daemon              Background enrichment daemon
-csr-engine hook install --apply Install Claude Code hooks
-csr-engine eval                Quick eval (5 tests)
-csr-engine eval --full         Full eval (20 tests)
-csr-engine quality <file>      AST-based code quality analysis
-```
-
-</details>
-
-<details>
-<summary><strong>Upgrading from v7.x</strong></summary>
-
-v8.0 replaces the Python/Docker stack with a single Rust binary.
-
-```bash
-docker compose down 2>/dev/null
-curl -fsSL https://raw.githubusercontent.com/ramakay/claude-self-reflect/main/scripts/install.sh | sh
-```
-
-Your conversation data (`~/.claude/projects/`) is untouched. The new engine re-imports from the same JSONL files.
-
-</details>
-
-<details>
-<summary><strong>Troubleshooting</strong></summary>
-
-| Symptom | Fix |
-|---------|-----|
-| No search results | Run `csr-engine setup` |
-| MCP tools not available | Run `csr-engine setup`, restart Claude Code |
-| "spawn ENOENT" in MCP | Ensure `csr-engine` is in PATH |
-| Slow first startup | Normal (~14s for index rebuild, subsequent: ~93ms) |
-
-Full guide: [Documentation](https://ramakay.github.io/claude-self-reflect/#/docs/troubleshooting)
-
-</details>
-
-<details>
-<summary><strong>Uninstall</strong></summary>
-
-```bash
-claude mcp remove claude-self-reflect
-rm -rf ~/.claude-self-reflect/
-rm ~/.local/bin/csr-engine
-npm uninstall -g claude-self-reflect  # if installed via npm
-```
-
-</details>
-
-<details>
-<summary><strong>Contributors (v1–v7)</strong></summary>
-
-- **[@TheGordon](https://github.com/TheGordon)** - Fixed timestamp parsing (#10)
-- **[@akamalov](https://github.com/akamalov)** - Ubuntu WSL insights
-- **[@kylesnowschwartz](https://github.com/kylesnowschwartz)** - Security review (#6)
-
-</details>
+What each step removes and keeps, and how to uninstall by hand, are in the [archive](docs/README-archive.md#uninstall).
 
 ---
 
-[Documentation](https://ramakay.github.io/claude-self-reflect/) | [npm](https://www.npmjs.com/package/claude-self-reflect) | [Issues](https://github.com/ramakay/claude-self-reflect/issues) | MIT License
+[Documentation](https://ramakay.github.io/claude-self-reflect/) | [Changelog](CHANGELOG.md) | [README archive](docs/README-archive.md) | [npm](https://www.npmjs.com/package/claude-self-reflect) | [Issues](https://github.com/ramakay/claude-self-reflect/issues) | [MIT License](LICENSE)
